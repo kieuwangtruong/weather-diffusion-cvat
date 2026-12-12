@@ -42,7 +42,7 @@ export function Sidebar({
     }
   }
   const todo = items.filter((i) => !i.decision && inQueue(i, false)).length
-  const item = (v: View, label: string, icon: 'generate' | 'batch' | 'review', count?: number) => (
+  const item = (v: View, label: string, icon: 'generate' | 'batch' | 'review' | 'cvat', count?: number) => (
     <NavLink
       className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
       to={PATHS[v]}
@@ -82,6 +82,7 @@ export function Sidebar({
       <div className="nav-group">
         <p className="nav-heading">Review</p>
         {item('review', 'Review queue', 'review', todo)}
+        {item('cvat', 'CVAT', 'cvat')}
       </div>
       {!narrow && <button
         type="button"

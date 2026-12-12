@@ -201,6 +201,13 @@ const NAV_PATHS = {
       <circle cx={10} cy={10} r={2.2} />
     </>
   ),
+  // a box with an arrow going up
+  cvat: (
+    <>
+      <path d="M7 4H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2" />
+      <path d="M10 13V2.5M6.8 5.7L10 2.5l3.2 3.2" />
+    </>
+  ),
 }
 
 export function NavIcon({ name }: { name: keyof typeof NAV_PATHS }) {

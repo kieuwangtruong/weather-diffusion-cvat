@@ -39,6 +39,7 @@ export type ReviewItem = {
   decision: HumanDecision | null
   decidedAt: string | null
   addedAt: string
+  pushed?: { url: string; at: string } // the CVAT task it was sent to
   requested?: boolean // sent on purpose (single "Send to review", regenerated): queued even if it passed
 }
 

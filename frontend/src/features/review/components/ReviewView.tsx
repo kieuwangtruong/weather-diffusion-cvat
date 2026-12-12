@@ -1,7 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { type Job, type Weather } from '../../../shared/api/client'
 import { AllDone } from './AllDone'
-import { CvatExportDialog } from './CvatExportDialog'
 import { stampCall } from './stampCall'
 import { LabelEditor } from './LabelEditor'
 import { RegenerateMenu } from './RegenerateMenu'
@@ -326,6 +325,7 @@ export function ReviewView({
   onSelect,
   onOpenBatch,
   onOpenSingle,
+  onOpenCvat,
 }: {
   reviewQueue: ReviewQueue
   timing?: RunTiming // the app's time per image, for Regenerate's estimate
@@ -336,6 +336,7 @@ export function ReviewView({
   // the empty queue's buttons; the shell knows the routes
   onOpenBatch?: () => void
   onOpenSingle?: () => void
+  onOpenCvat?: () => void
 }) {
   const { items, loaded, storageError } = useReviewQueue(reviewQueue)
   const [includePassed, setIncludePassed] = useState(false)
@@ -353,7 +354,6 @@ export function ReviewView({
   const [leaving, setLeaving] = useState<{ item: ReviewItem; index: number } | null>(null)
   const [looking, setLooking] = useState(false) // everything is decided, but the person opened one again
   const [closing, setClosing] = useState<'stamp' | 'fade' | null>(null) // the last picture: stamped, then fading
-  const [cvatOpen, setCvatOpen] = useState(false)
   // the result a regenerate replaced, for "Use seed 42 again"
   const [tried, setTried] = useState<{
     id: string
@@ -590,7 +590,6 @@ export function ReviewView({
   }, [active])
 
   const decided = items.filter((i) => i.decision).length
-  const activeCvatCount = items.filter((i) => i.decision !== 'dump').length
   const downloadText = `Download ${decided} reviewed (.zip)`
 
   // after a regenerate: is the new seed better, and the way back to the old one
@@ -698,9 +697,9 @@ export function ReviewView({
                   <button type="button" className="primary download-button" onClick={download}>
                     <DownloadIcon /> {downloadText}
                   </button>
-                  {activeCvatCount > 0 && (
-                    <button type="button" className="secondary" onClick={() => setCvatOpen(true)}>
-                      Push to CVAT Online
+                  {onOpenCvat && (
+                    <button type="button" className="secondary" onClick={onOpenCvat}>
+                      Send to CVAT
                     </button>
                   )}
                   {onOpenBatch && (
@@ -946,19 +945,15 @@ export function ReviewView({
               <DownloadIcon />
               {decided === 0 ? 'Nothing reviewed yet' : downloadText}
             </button>
-            <button
-              type="button"
-              className="secondary download-button"
-              disabled={activeCvatCount === 0}
-              onClick={() => setCvatOpen(true)}
-            >
-              Push to CVAT Online ({activeCvatCount})
-            </button>
+            {onOpenCvat && (
+              <button type="button" className="secondary download-button" disabled={decided === 0} onClick={onOpenCvat}>
+                Send to CVAT
+              </button>
+            )}
           </section>
           <Shortcuts />
         </div>
       </aside>
-      {cvatOpen && <CvatExportDialog items={items} onClose={() => setCvatOpen(false)} />}
     </>
   )
 }

@@ -19,6 +19,7 @@ Endpoints
                             "diffusion": {"step", "steps"} | null, "artifacts": {"depth", "canny",
                             "preview" (base64 JPEG), "prompt": {...}, "scene"}, "result": same as
                             /api/generate once done | null, "error": str | null}  (see app.jobs)
+    /api/cvat/*         -> log in to CVAT, create a project, push images (see app.cvat_api)
 
 The image is always returned, even when the check fails (app.generation has the order and the
 error policy). The verification (verify.service) only reports how it looks: pass / review /
@@ -34,42 +35,29 @@ import os
 import threading
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter, ValidationError, model_validator
 
 import weather_gen as wg
-from app.cvat import (
-    DEFAULT_CVAT_URL,
-    CvatAuthPayload,
-    CvatClient,
-    CvatError,
-    CvatExportRequest,
-    CvatItemInput,
-    Transport,
-    build_coco_backup_zip,
-    prepare_frames,
-    server_cvat_configured,
-    urllib_transport,
-)
+from app.cvat_api import router as cvat_router
 from app.generation import generate_and_check
 from app.jobs import JobQueue
+from app.settings import allowed_origins
 from verify.labels import GTBox
 from verify.service import PhotoChecker, shared_verifier
 
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "10")) * 1024 * 1024
-ALLOWED_ORIGINS = [
-    o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",") if o.strip()
-]
 
 app = FastAPI(title="Weather Diffusion API", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
+    allow_origins=allowed_origins(),
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+app.include_router(cvat_router)  # /api/cvat/*: the link with CVAT (app.cvat_api)
 
 
 class WeatherParams(BaseModel):
@@ -268,80 +256,3 @@ def get_job(job_id: str):
     if job is None:
         raise HTTPException(404, "no such job (finished jobs are kept for an hour)")
     return jobs.snapshot(job)
-
-
-def get_cvat_transport() -> Transport:
-    """HTTP transport for CVAT Online calls (tests override it with a fake transport)."""
-    return urllib_transport
-
-
-class CvatZipRequest(BaseModel):
-    image_quality: int = Field(92, ge=50, le=100)
-    items: list[CvatItemInput] = Field(min_length=1, max_length=200)
-
-
-@app.get("/api/cvat/config")
-def cvat_config():
-    return {
-        "default_url": os.getenv("CVAT_URL", DEFAULT_CVAT_URL).rstrip("/"),
-        "server_auth_configured": server_cvat_configured(),
-    }
-
-
-@app.post("/api/cvat/auth-check")
-def cvat_auth_check(
-    payload: CvatAuthPayload,
-    transport: Annotated[Transport, Depends(get_cvat_transport)],
-):
-    try:
-        client, user = CvatClient.authenticate(payload, transport=transport)
-        projects = client.list_projects()
-    except CvatError as e:
-        raise HTTPException(e.status_code, str(e)) from e
-    return {
-        "authenticated": True,
-        "cvat_url": client.base_url,
-        "user": {
-            "id": user.get("id"),
-            "username": user.get("username"),
-            "email": user.get("email"),
-        },
-        "projects": projects,
-    }
-
-
-@app.post("/api/cvat/export-task")
-def cvat_export_task(
-    payload: CvatExportRequest,
-    transport: Annotated[Transport, Depends(get_cvat_transport)],
-):
-    try:
-        client, user = CvatClient.authenticate(payload, transport=transport)
-        frames = prepare_frames(payload.items, image_quality=payload.image_quality)
-        result = client.push_task(
-            project_id=payload.project_id,
-            project_name=payload.project_name,
-            task_name=payload.task_name,
-            image_quality=payload.image_quality,
-            frames=frames,
-        )
-    except CvatError as e:
-        raise HTTPException(e.status_code, str(e)) from e
-    return {
-        **result,
-        "username": user.get("username"),
-    }
-
-
-@app.post("/api/cvat/coco-zip")
-def cvat_coco_zip(payload: CvatZipRequest):
-    try:
-        frames = prepare_frames(payload.items, image_quality=payload.image_quality)
-        archive = build_coco_backup_zip(frames)
-    except CvatError as e:
-        raise HTTPException(e.status_code, str(e)) from e
-    return Response(
-        content=archive,
-        media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="weathergen-cvat-coco.zip"'},
-    )

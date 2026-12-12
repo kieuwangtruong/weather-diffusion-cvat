@@ -53,6 +53,7 @@ jobs:
     env:
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      WEATHER_GPU: ${{ vars.WEATHER_GPU || 'A10' }}
     defaults:
       run:
         working-directory: backend

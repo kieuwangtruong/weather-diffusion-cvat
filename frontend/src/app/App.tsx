@@ -7,6 +7,7 @@ import { createRunTiming } from '../shared/lib/runTiming'
 import { createToasts } from '../shared/ui/toast/toasts'
 import { Toaster } from '../shared/ui/toast/Toaster'
 import { installRipple } from '../shared/ui/motion/ripple'
+import { CvatPage } from './CvatPage'
 import { Sidebar, Topbar } from './Layout'
 import { usePageSlide } from './pageSlide'
 import { batchItemPath, PATHS, reviewItemPath, ROUTES, viewOf, type View } from './routes'
@@ -76,6 +77,7 @@ function Shell() {
   const showSingle = useCallback(() => navigate(PATHS.single, { replace: true }), [navigate])
   const showBatch = useCallback(() => navigate(PATHS.batch, { replace: true }), [navigate])
   const openReview = useCallback(() => navigate(PATHS.review, { replace: true }), [navigate])
+  const openCvat = useCallback(() => navigate(PATHS.cvat, { replace: true }), [navigate])
   const selectReviewItem = useCallback((id: string) => navigate(reviewItemPath(id), { replace: true }), [navigate])
 
   // what single and batch are doing, shown next to their tab in the sidebar (null: idle)
@@ -142,7 +144,15 @@ function Shell() {
                 onSelect={selectReviewItem}
                 onOpenBatch={showBatch}
                 onOpenSingle={showSingle}
+                onOpenCvat={openCvat}
               />
+            </div>
+          )}
+        </Suspense>
+        <Suspense fallback={null}>
+          {visited.has('cvat') && (
+            <div className="view" data-view="cvat" hidden={view !== 'cvat'}>
+              <CvatPage reviewQueue={reviewQueue} onOpenReview={openReview} />
             </div>
           )}
         </Suspense>

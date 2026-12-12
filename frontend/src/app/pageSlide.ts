@@ -4,7 +4,9 @@ import type { View } from './routes'
 
 // P2: pages sit in the menu's order; going down the menu the new page slides in from the right,
 // going up from the left, and the page we left slides out the other way.
-const ORDER: Record<View, number> = { single: 0, batch: 1, review: 2 }
+const ORDER: Record<View, number> = { single: 0, batch: 1, review: 2, cvat: 3 }
+// views with a side column of their own; single and batch share theirs
+const OWN_SIDE: ReadonlySet<View> = new Set(['review', 'cvat'])
 const EASE_IN = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
 const IN_MS = 300
 const OUT_MS = 110
@@ -15,7 +17,7 @@ const IN_DELAY = OUT_MS // the new page starts once the old one is gone: two pag
 // (`.leaving` overrides its `hidden`, React's attribute is never touched): its columns are laid
 // over the new ones' places and slide out. The top bar stays still (its title just changes and
 // the Single / Batch pill slides, Layout.tsx). Single and batch share the settings column's look,
-// so between them only the main column moves; to or from review the settings column moves too.
+// so between them only the main column moves; to or from review and CVAT the settings column moves too.
 // With reduced motion the change stays instant.
 export function usePageSlide(shell: RefObject<HTMLElement | null>, view: View) {
   const last = useRef(view)
@@ -42,7 +44,7 @@ export function usePageSlide(shell: RefObject<HTMLElement | null>, view: View) {
     const newView = box.querySelector<HTMLElement>(`.view[data-view="${view}"]`)
     if (!newView) return
     const forward = ORDER[view] > ORDER[prev]
-    const names = (prev === 'review') !== (view === 'review') ? ['main', 'settings'] : ['main']
+    const names = OWN_SIDE.has(prev) || OWN_SIDE.has(view) ? ['main', 'settings'] : ['main']
     const column = (v: HTMLElement, name: string) => v.querySelector<HTMLElement>(`:scope > .${name}`)
 
     // the new columns' places, measured before their slide-in moves them

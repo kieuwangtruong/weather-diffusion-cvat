@@ -1,3 +1,20 @@
+# WeatherGen CVAT Studio
+
+> Developed from the team's **build phase project**
+> [namhai923/weather-diffusion-N3-08A](https://github.com/namhai923/weather-diffusion-N3-08A)
+> (Weather Diffusion, N3-08A). The generator, the models, the web app and the full commit history
+> come from there; everything below "Weather Diffusion (N3-08A)" is the team's description.
+
+What this repository adds:
+
+- **Straight from the app to CVAT.** Log in to CVAT, create a project and send the saved images
+  from the web page; no files to download and import. Objects YOLO **lost** or **newly found**
+  become tags on the frames, so a reviewer opens the right images first.
+  See [docs/CVAT.md](docs/CVAT.md).
+- **Its own Modal deployment**, with the GPU chosen at deploy time (A10 by default instead of
+  T4), the models downloaded ahead on a CPU container, and the CVAT routes on a CPU function so
+  that pushing images does not start the GPU. See [docs/MODAL.md](docs/MODAL.md).
+
 # Weather Diffusion (N3-08A)
 
 A controllable weather generator for labeled driving images (BDD100K). It turns clear-day
@@ -51,6 +68,7 @@ boxes, models loaded), so results can be reproduced and audited.
   zip export.
 - **Review queue**: a person makes the last call on each image (keep as is, fix the labels,
   regenerate or dump) and exports the kept images with their labels and decisions.
+- **CVAT**: sends the saved images to a CVAT project, with boxes and YOLO lost / new tags.
 
 ## Research and design decisions
 

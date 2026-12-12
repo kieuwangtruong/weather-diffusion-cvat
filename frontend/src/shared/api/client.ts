@@ -87,7 +87,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+async function send(url: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(url, init)
   if (!res.ok) {
     let detail = res.statusText
@@ -99,8 +99,10 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, detail)
   }
-  return res.json()
+  return res
 }
+
+const request = async <T>(url: string, init?: RequestInit): Promise<T> => (await send(url, init)).json()
 
 function generateForm(image: File, weather: Weather, { useDiffusion = false, boxes = [] }: GenerateOptions) {
   const form = new FormData()
@@ -189,92 +191,56 @@ export function getJob(id: string, baseUrl: string = API_URL): Promise<Job> {
   return request(`${baseUrl}/api/jobs/${id}`)
 }
 
-// ---- CVAT Online integration (backend/app/cvat.py) ------------------------------------
+// ---- CVAT (backend app/cvat_api.py) ----------------------------------------------------
 
-export type CvatQcFlag = 'ok' | 'yolo_lost' | 'yolo_invented'
+// The CVAT routes need no GPU: they can run on their own (app/cvat_bridge.py), on this computer
+// to reach a local CVAT, or as a small Modal function. Without VITE_CVAT_API_URL: the same API.
+export const CVAT_API_URL: string = import.meta.env.VITE_CVAT_API_URL || API_URL
 
-export type CvatAuthPayload = {
-  cvat_url?: string
-  token?: string
-  username?: string
-  password?: string
-  use_server_auth?: boolean
-}
-
-export type CvatConfig = {
-  default_url: string
-  server_auth_configured: boolean
-}
-
-export type CvatProject = {
-  id: number
-  name: string
-  url: string
-}
-
-export type CvatAuthCheckResponse = {
-  authenticated: boolean
+export type CvatQcFlag = 'ok' | 'yolo_lost' | 'yolo_invented' | 'unchecked'
+export type CvatLogin = { cvat_url?: string; token?: string; username?: string; password?: string }
+export type CvatConfig = { default_url: string; allowed_urls: string[] }
+export type CvatProject = { id: number; name: string; url: string }
+export type CvatLoginResult = {
   cvat_url: string
-  user: { id?: number; username?: string; email?: string }
+  token: string // for every later request, also after a password login
+  user: { id?: number; username?: string }
   projects: CvatProject[]
 }
-
-export type CvatBoxInput = {
-  box: Box
-  category?: string
-  qc_flag?: CvatQcFlag
-  qc_note?: string
-}
-
+export type CvatBoxInput = { box: Box; category?: string; qc_flag: CvatQcFlag; qc_note?: string }
 export type CvatItemInput = {
   filename: string
-  image: string
+  image: string // base64 JPEG
   source?: string
   weather?: string
   human_decision?: string
   auto_decision?: string
   boxes: CvatBoxInput[]
 }
-
-export type CvatExportTaskRequest = CvatAuthPayload & {
-  project_id?: number
-  project_name: string
-  task_name: string
-  image_quality?: number
-  items: CvatItemInput[]
-}
-
-export type CvatExportTaskResponse = {
+export type CvatPush = CvatLogin & { project_id: number; task_name: string; items: CvatItemInput[] }
+export type CvatPushResult = {
   project_id: number
-  project_name: string
-  created_project: boolean
   project_url: string
   task_id: number
-  task_name: string
   task_url: string
   uploaded_images: number
   shapes_total: number
   tags_total: number
   qc_counts: Record<CvatQcFlag, number>
-  username?: string
 }
 
-export function getCvatConfig(baseUrl: string = API_URL): Promise<CvatConfig> {
-  return request(`${baseUrl}/api/cvat/config`)
-}
+const asJson = (body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
 
-export function checkCvatAuth(payload: CvatAuthPayload, baseUrl: string = API_URL): Promise<CvatAuthCheckResponse> {
-  return request(`${baseUrl}/api/cvat/auth-check`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  })
-}
+export const getCvatConfig = () => request<CvatConfig>(`${CVAT_API_URL}/api/cvat/config`)
+export const cvatLogin = (login: CvatLogin) => request<CvatLoginResult>(`${CVAT_API_URL}/api/cvat/auth-check`, asJson(login))
+export const createCvatProject = (project: CvatLogin & { name: string }) =>
+  request<CvatProject>(`${CVAT_API_URL}/api/cvat/projects`, asJson(project))
+export const pushToCvat = (push: CvatPush) => request<CvatPushResult>(`${CVAT_API_URL}/api/cvat/export-task`, asJson(push))
 
-export function pushToCvat(payload: CvatExportTaskRequest, baseUrl: string = API_URL): Promise<CvatExportTaskResponse> {
-  return request(`${baseUrl}/api/cvat/export-task`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  })
-}
+// The same images, boxes and flags as a COCO 1.0 zip, to import by hand.
+export const cvatCocoZip = (items: CvatItemInput[]): Promise<Blob> =>
+  send(`${CVAT_API_URL}/api/cvat/coco-zip`, asJson({ items })).then((res) => res.blob())

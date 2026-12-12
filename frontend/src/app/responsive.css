@@ -162,7 +162,7 @@
     bottom: 0;
     left: 0;
     box-sizing: border-box;
-    width: 66.67%;
+    width: 50%;
     height: var(--tabs);
     padding: 4px 6px var(--safe-bottom);
     border-top: var(--outline);
@@ -173,7 +173,7 @@
   .nav-group + .nav-group {
     left: auto;
     right: 0;
-    width: 33.34%;
+    width: 50%;
     padding-left: 0;
   }
   a.nav-item {

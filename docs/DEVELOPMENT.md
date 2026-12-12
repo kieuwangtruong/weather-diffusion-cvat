@@ -10,6 +10,7 @@ project does and how it was developed, see the [README](../README.md).
 | `backend/weather_gen/` | The generator package: `generate(img, Weather(...), protected_boxes=boxes)`. One module per step (`weather`, `plan`, `prompt`, `depth`, `segmentation`, `sky`, `scene`, `diffusion`, `restore`, `physics`, `pipeline`); `models` bundles the depth, segmentation and diffusion models (`Models.offline()` runs without any model); `progress` passes step-by-step reports to a listener (`progress.reporting(listener)`) |
 | `backend/app/main.py` | FastAPI service: `GET /api/health`, `POST /api/generate`, `POST /api/jobs`, `GET /api/jobs/{id}` |
 | `backend/app/generation.py` | One checked generation (`generate_and_check`): describe the photo, generate, check; the error policy (only the generation itself can fail a request) |
+| `backend/app/cvat.py`, `cvat_api.py`, `cvat_bridge.py` | The link with CVAT: REST client and tags, the `/api/cvat/*` routes, and those routes as a service of their own (no GPU). See [CVAT.md](CVAT.md) |
 | `backend/app/jobs.py` | Generation jobs: one worker thread, progress per step, small pictures of the work, time estimate |
 | `backend/verify/` | Verification pipeline: checks that generated images keep their labels (YOLO detector, OpenCLIP weather check), batch CLI `python -m verify run`, and the per-request check of the API (`verify.service`) |
 | `backend/modal_app.py` | Modal deployment: serves the FastAPI app on a GPU container |
@@ -60,6 +61,7 @@ src/
 ├── features/
 │   ├── single/   SingleView
 │   ├── batch/    BatchView (screen only); model/ batch.ts (items, CSV, zip), batchRun.ts (Batch run)
+│   ├── cvat/     CvatView: log in to CVAT, project, send the saved images (app/CvatPage.tsx hands it the review queue)
 │   └── review/   ReviewView, LabelEditor; model/ review.ts, reviewQueue.ts
 └── shared/
     ├── api/      client.ts (types, request, ApiError, jobs), run.ts (Generation run)
@@ -73,7 +75,7 @@ src/
 
 - `app/` imports `features/` and `shared/`. A feature imports `shared/` only, never another feature or `app/`. `shared/` imports neither.
 - From outside a feature, import only its `index.ts` (public API) or `page.ts` (its lazily loaded page; review has one so the queue provider can load with the shell while the page is split out).
-- Routes (`app/routes.ts`): `#/` single, `#/batch`, `#/batch/:key` (the item dialog), `#/review`, `#/review/:id` (the item shown). Old `#batch` / `#review` links still work; any other address goes to `#/`. Only `app/` uses react-router: features get the open item and a callback as props (`openKey` / `onOpenItem`, `currentId` / `onSelect`) and work without them. Views stay mounted once visited (hidden when not shown), so Single keeps its photo and result and a batch keeps running. Batch and review code is fetched when the browser is idle after the first view, and their Suspense boundaries are always mounted: a first visit (a router transition) keeps the current view on screen until the new one is ready, so there is no blank frame. Navigation replaces the history entry, as before.
+- Routes (`app/routes.ts`): `#/` single, `#/batch`, `#/batch/:key` (the item dialog), `#/review`, `#/review/:id` (the item shown), `#/cvat`. Old `#batch` / `#review` links still work; any other address goes to `#/`. Only `app/` uses react-router: features get the open item and a callback as props (`openKey` / `onOpenItem`, `currentId` / `onSelect`) and work without them. Views stay mounted once visited (hidden when not shown), so Single keeps its photo and result and a batch keeps running. Batch and review code is fetched when the browser is idle after the first view, and their Suspense boundaries are always mounted: a first visit (a router transition) keeps the current view on screen until the new one is ready, so there is no blank frame. Navigation replaces the history entry, as before.
 - No other `index.ts` barrels, and no top-level `utils/`, `hooks/` or `types/` folders.
 - Every widget in `shared/ui` sits in its own folder with its stylesheet and test (no loose files at the `shared/ui` root). Building blocks with no domain knowledge: `icons/`, `spinner/`, `dialog/` (Dialog: focus, Escape, backdrop, focus back on close), `fileDrop/` (useFileDrop, DropHint: the marching-ants frame with the mascot while a file is dragged over), `tip/` (HoverTip: the ⓘ note shown on hover or keyboard focus, a native popover placed above its button by script, below only when there is no room above, so no card clips it; InfoIcon), `mascot/` (Mascot with blinking eyes, `watch` = eyes follow the pointer; MascotLoader = the run spinner E; DriftingClouds for empty frames), `motion/` (prefersMotion, the button ripple installed once by `App`, `Bump` (a number that pops when it changes), `useCountUp`, `Confetti`). Domain widgets used by two features go in a folder by subject (`labels/`, `run/`, `steps/`, `toast/`, `weather/`). Buttons, cards and the switch stay plain markup with shared classes (`primary`, `secondary`, `card`, `switch` in `app/App.css`): a wrapper would only pass a class name on. `shared/lib` imports nothing from `shared/ui` (checked).
 - Window sizes (2026-12-11, `app/responsive.css`; what belongs to one feature is at the end of its own stylesheet): phone up to 760 px (one column, the menu is a tab bar at the bottom, the review calls float above it; Generate stays in the page, where it covers nothing), tablet or phone on its side 761 to 999 px (icon menu, settings under the page in two columns), computer from 1000 px (three columns; icon menu up to 1100 px), large screen from 1700 px (wider shell). `@media (pointer: coarse)` gives fingers bigger targets. `shared/ui/media/useMedia.ts` is the media query hook. In a zoomable picture two fingers zoom and one scrolls the page until it is zoomed in (`useZoom`).
@@ -88,7 +90,8 @@ src/
 
 ## Deploy the backend on Modal
 
-`backend/modal_app.py` serves the same FastAPI app on a Modal GPU container (T4 by default).
+`backend/modal_app.py` serves the same FastAPI app on a Modal GPU container (A10 by default, `WEATHER_GPU` to change it; see
+[MODAL.md](MODAL.md) for your own account, the GPU choice and the model download).
 One container serves all requests: it loads all models when it starts, runs generations one
 at a time and answers job polls meanwhile (`MAX_INPUTS`), and stops after 5 idle minutes.
 Jobs are kept in the container's memory, so `MAX_CONTAINERS` is 1: a poll must reach the

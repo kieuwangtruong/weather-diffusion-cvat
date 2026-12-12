@@ -1,6 +1,7 @@
 import base64
 import io
 import json
+import re
 from zipfile import ZipFile
 
 import pytest
@@ -11,9 +12,13 @@ from app.cvat import (
     CvatConfigError,
     CvatTimeoutError,
     HttpResponse,
+    checked_cvat_url,
+    cvat_label_specs,
     normalize_cvat_url,
 )
-from app.main import app, get_cvat_transport
+from app.cvat_api import get_cvat_transport
+from app.cvat_bridge import app as bridge_app
+from app.main import app
 
 
 def _b64_jpeg(w=320, h=180, color=(90, 120, 150)) -> str:
@@ -25,7 +30,8 @@ def _b64_jpeg(w=320, h=180, color=(90, 120, 150)) -> str:
 class FakeCvatTransport:
     """In-memory mock of CVAT Online REST API v2 for unit/integration testing."""
 
-    def __init__(self, *, fail_mode: str | None = None) -> None:
+    def __init__(self, *, fail_mode: str | None = None, car_type: str = "rectangle") -> None:
+        self.car_type = car_type
         self.fail_mode = fail_mode
         self.calls: list[tuple[str, str, dict[str, str]]] = []
         self.created_projects: list[dict] = []
@@ -33,6 +39,13 @@ class FakeCvatTransport:
         self.deleted_tasks: list[int] = []
         self.uploaded_annotations: list[dict] = []
         self.rq_polls = 0
+        self.uploads: list[tuple[str, bytes]] = []  # (protocol step, body)
+        self.patched_labels: list[dict] = []
+
+    def frame_names(self) -> list[str]:
+        """The uploaded files, sorted by name as CVAT does."""
+        found = [re.findall(rb'filename="([^"]+)"', body) for _, body in self.uploads]
+        return sorted(name.decode() for names in found for name in names)
 
     def __call__(
         self, method: str, url: str, headers: dict[str, str], body: bytes | None, timeout: float
@@ -78,6 +91,7 @@ class FakeCvatTransport:
             )
 
         if url.endswith("/api/projects/10") and method == "PATCH":
+            self.patched_labels += json.loads((body or b"{}").decode())["labels"]
             return HttpResponse(200, json.dumps({"id": 10, "name": "Existing BDD"}).encode(), {})
 
         if url.endswith("/api/projects") and method == "POST":
@@ -85,27 +99,21 @@ class FakeCvatTransport:
             self.created_projects.append(payload)
             return HttpResponse(201, json.dumps({"id": 42, "name": payload["name"]}).encode(), {})
 
-        if "/api/labels?" in url and method == "GET":
-            results = []
-            for idx, name in enumerate(
-                ("car", "pedestrian", "other", "yolo_lost_warning", "yolo_invented_warning"), 1
-            ):
-                attrs = (
-                    []
-                    if "warning" in name
-                    else [
-                        {"id": idx * 10 + 1, "name": "qc_flag"},
-                        {"id": idx * 10 + 2, "name": "qc_note"},
-                    ]
-                )
-                results.append(
-                    {
-                        "id": idx,
-                        "name": name,
-                        "type": "tag" if "warning" in name else "rectangle",
-                        "attributes": attrs,
-                    }
-                )
+        if "/api/labels?project_id=10" in url:  # a project made by hand
+            car = {"id": 1, "name": "car", "type": self.car_type, "attributes": []}
+            return HttpResponse(200, json.dumps({"results": [car]}).encode(), {})
+
+        if "/api/labels?task_id=" in url:
+            results = [
+                {
+                    **spec,
+                    "id": idx,
+                    "attributes": [
+                        {**a, "id": idx * 10 + k} for k, a in enumerate(spec["attributes"], 1)
+                    ],
+                }
+                for idx, spec in enumerate(cvat_label_specs(), 1)
+            ]
             return HttpResponse(200, json.dumps({"results": results}).encode(), {})
 
         if url.endswith("/api/tasks") and method == "POST":
@@ -120,7 +128,10 @@ class FakeCvatTransport:
         if url.endswith("/api/tasks/99/data") and method == "POST":
             if self.fail_mode == "upload_fail":
                 return HttpResponse(500, b'{"detail": "Storage write failed"}', {})
-            return HttpResponse(202, json.dumps({"rq_id": "rq-123"}).encode(), {})
+            step = next(h for h in headers if h.startswith("Upload-"))
+            self.uploads.append((step, body or b""))
+            reply = {"rq_id": "rq-123"} if step == "Upload-Finish" else None
+            return HttpResponse(202, json.dumps(reply).encode(), {})
 
         if url.endswith("/api/requests/rq-123") and method == "GET":
             self.rq_polls += 1
@@ -130,7 +141,7 @@ class FakeCvatTransport:
         if url.endswith("/api/tasks/99/data/meta") and method == "GET":
             return HttpResponse(
                 200,
-                json.dumps({"frames": [{"name": "img_rain_s42.jpg"}]}).encode(),
+                json.dumps({"frames": [{"name": n} for n in self.frame_names()]}).encode(),
                 {},
             )
 
@@ -155,13 +166,105 @@ def test_normalize_cvat_url_strips_profile_and_rejects_bad_scheme():
         normalize_cvat_url("ftp://app.cvat.ai")
 
 
-def test_cvat_config_never_exposes_secret_values(monkeypatch, client):
-    monkeypatch.setenv("CVAT_TOKEN", "super-secret-value")
-    r = client.get("/api/cvat/config")
+def test_only_allowed_cvat_servers_are_called(monkeypatch, client):
+    fake = FakeCvatTransport()
+    app.dependency_overrides[get_cvat_transport] = lambda: fake
+    r = client.post(
+        "/api/cvat/auth-check",
+        json={"cvat_url": "http://169.254.169.254", "token": "valid-pat-token"},
+    )
+    assert r.status_code == 422
+    assert fake.calls == []  # the token never left
+
+    monkeypatch.setenv("CVAT_URL", "https://cvat.example.org/")
+    assert client.get("/api/cvat/config").json() == {
+        "default_url": "https://cvat.example.org",
+        "allowed_urls": [
+            "https://cvat.example.org",
+            "https://app.cvat.ai",
+            "http://localhost:8080",
+        ],
+    }
+    assert checked_cvat_url("") == "https://cvat.example.org"
+
+
+def test_bridge_serves_the_cvat_routes_without_the_generator():
+    with TestClient(bridge_app) as c:
+        assert c.get("/api/cvat/config").status_code == 200
+        assert c.get("/api/health").json() == {"status": "ok"}
+        assert c.post("/api/generate").status_code == 404
+
+
+def test_password_login_returns_a_token_to_use_instead(client):
+    app.dependency_overrides[get_cvat_transport] = lambda: FakeCvatTransport()
+    r = client.post("/api/cvat/auth-check", json={"username": "okuser", "password": "okpass"})
     assert r.status_code == 200
-    body = r.json()
-    assert body["server_auth_configured"] is True
-    assert "super-secret-value" not in r.text
+    assert r.json()["token"] == "Token session-key-123"
+    again = client.post("/api/cvat/auth-check", json={"token": r.json()["token"]})
+    assert again.status_code == 200
+
+
+def test_create_project_has_the_bdd_labels_and_qc_tags(client):
+    fake = FakeCvatTransport()
+    app.dependency_overrides[get_cvat_transport] = lambda: fake
+    r = client.post("/api/cvat/projects", json={"token": "valid-pat-token", "name": "Rain QC"})
+    assert r.status_code == 201
+    assert r.json() == {"id": 42, "name": "Rain QC", "url": "https://app.cvat.ai/projects/42"}
+    labels = {x["name"]: x for x in fake.created_projects[0]["labels"]}
+    assert labels["traffic sign"]["type"] == "rectangle"
+    assert "unchecked" in labels["car"]["attributes"][0]["values"]
+    assert labels["yolo_lost_warning"]["type"] == "tag"
+    assert [a["name"] for a in labels["yolo_lost_warning"]["attributes"]] == ["count", "objects"]
+
+
+def _push(client, **fields):
+    return client.post(
+        "/api/cvat/export-task",
+        json={
+            "token": "valid-pat-token",
+            "items": [{"filename": "a.jpg", "image": _b64_jpeg(), "boxes": []}],
+            **fields,
+        },
+    )
+
+
+def test_push_to_an_existing_project_adds_only_what_it_lacks(client):
+    fake = FakeCvatTransport()
+    app.dependency_overrides[get_cvat_transport] = lambda: fake
+    assert _push(client, project_id=10).status_code == 200
+    assert fake.created_projects == []
+    car = next(x for x in fake.patched_labels if x["name"] == "car")
+    assert car["id"] == 1
+    assert [a["name"] for a in car["attributes"]] == ["qc_flag", "qc_note"]
+    assert "yolo_invented_warning" in {x["name"] for x in fake.patched_labels}
+
+
+def test_push_refuses_a_project_whose_labels_are_not_boxes(client):
+    fake = FakeCvatTransport(car_type="polygon")
+    app.dependency_overrides[get_cvat_transport] = lambda: fake
+    r = _push(client, project_id=10)
+    assert r.status_code == 422
+    assert "polygon" in r.json()["detail"]
+    assert fake.patched_labels == [] and fake.created_tasks == []
+
+
+def test_images_go_up_in_batches_and_boxes_land_on_their_own_frame(client, monkeypatch):
+    monkeypatch.setattr("app.cvat.UPLOAD_BATCH_BYTES", 1)  # one image per request
+    fake = FakeCvatTransport()
+    app.dependency_overrides[get_cvat_transport] = lambda: fake
+    image = _b64_jpeg()
+    items = [
+        {"filename": name, "image": image, "boxes": [{"box": [x, 10, x + 20, 40]}]}
+        for name, x in (("b.jpg", 100), ("a.jpg", 10))
+    ]
+    assert _push(client, items=items).status_code == 200
+    steps = [step for step, _ in fake.uploads]
+    assert steps == ["Upload-Start", "Upload-Multiple", "Upload-Multiple", "Upload-Finish"]
+    # CVAT sorts by name: a.jpg is frame 0 although it was sent second
+    shapes = fake.uploaded_annotations[0]["shapes"]
+    assert {(s["frame"], s["points"][0]) for s in shapes} == {(1, 100), (0, 10)}
+    # the JPEG is sent as it is, not compressed again
+    assert base64.b64decode(image) in fake.uploads[1][1]
 
 
 def test_cvat_auth_check_bearer_and_invalid_errors(client):
@@ -240,16 +343,25 @@ def test_cvat_export_task_pushes_way1_flags_and_tags(client):
     assert body["project_id"] == 42
     assert body["task_id"] == 99
     assert body["task_url"] == "https://app.cvat.ai/tasks/99"
-    assert body["qc_counts"] == {"ok": 1, "yolo_lost": 1, "yolo_invented": 1}
+    assert body["qc_counts"] == {
+        "ok": 1,
+        "yolo_lost": 1,
+        "yolo_invented": 1,
+        "unchecked": 0,
+    }
     assert body["shapes_total"] == 3
     assert body["tags_total"] == 2  # both lost and invented frame warning tags
 
     pushed = fake.uploaded_annotations[0]
-    assert len(pushed["shapes"]) == 3
-    assert len(pushed["tags"]) == 2
-    # COCO 'person' mapped to BDD 'pedestrian' (label_id=2)
-    assert pushed["shapes"][2]["label_id"] == 2
-    assert pushed["shapes"][1]["source"] == "auto"
+    names = {i: spec["name"] for i, spec in enumerate(cvat_label_specs(), 1)}
+    assert [names[x["label_id"]] for x in pushed["shapes"]] == ["car", "car", "pedestrian"]
+    assert [x["source"] for x in pushed["shapes"]] == ["manual", "manual", "auto"]
+    # each tag says how many objects and which, so the reviewer sees it without opening the boxes
+    tags = {names[t["label_id"]]: [a["value"] for a in t["attributes"]] for t in pushed["tags"]}
+    assert tags == {
+        "yolo_lost_warning": ["1", "car x1"],
+        "yolo_invented_warning": ["1", "pedestrian x1"],
+    }
 
 
 def test_cvat_export_cleans_up_task_on_upload_failure_and_handles_timeout_quota(client):

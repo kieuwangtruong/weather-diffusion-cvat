@@ -12,15 +12,26 @@ verification) live on a Modal Volume, so only the first container ever downloads
 Setup and deploy (from the backend/ folder), see docs/DEVELOPMENT.md:
     pip install modal && modal setup
     modal secret create weather-diffusion ALLOWED_ORIGINS=https://<frontend>.vercel.app
+    modal run modal_app.py::prefetch   # once: download the models on a CPU container
     modal serve modal_app.py      # temporary URL, reloads on file changes
     modal deploy modal_app.py     # permanent URL
+
+Read when deploying (environment variables):
+    WEATHER_GPU            the GPU type, default A10 (T4, L4, A10, L40S, A100, RTX-PRO-6000, H100)
+    WEATHER_GPU_SNAPSHOT   "1": start containers from a snapshot of the loaded models (Modal's
+                           experimental GPU memory snapshots), for shorter cold starts
+
+The CVAT routes are also served by a small CPU function (cvat_web), so pushing images to CVAT
+does not start the GPU container: set VITE_CVAT_API_URL to its URL.
 """
 
+import os
 from pathlib import Path
 
 import modal
 
-GPU = "T4"  # 16 GB: runs the 1024x576 work size. "L4" / "A10G" are faster and cost more.
+GPU = os.environ.get("WEATHER_GPU", "A10")  # 24 GB; the models need less than 16 (T4 works too)
+GPU_SNAPSHOT = os.environ.get("WEATHER_GPU_SNAPSHOT") == "1"
 MAX_CONTAINERS = 1  # jobs are kept in memory: polls must reach the container running them
 MAX_INPUTS = 16  # requests one container takes at once (polls); generations still queue
 SCALEDOWN_S = 300  # idle seconds before a container stops (the next request cold-starts)
@@ -58,13 +69,55 @@ image = (
             "WEATHER_DIFFUSION_CACHE": f"{CACHE}/weather_diffusion",
             "VERIFY_DETECTOR": f"{CACHE}/yolo/yolo11s.pt",  # downloaded there on first use
             "YOLO_CONFIG_DIR": "/tmp/ultralytics",
+            # the container imports this file too and must read the same settings
+            "WEATHER_GPU": GPU,
+            "WEATHER_GPU_SNAPSHOT": "1" if GPU_SNAPSHOT else "0",
         }
     )
     .add_local_python_source("weather_gen", "verify", "app")
 )
 
+cvat_image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .pip_install("fastapi>=0.115", "pydantic>=2.7", "pillow>=10.0")
+    .add_local_python_source("app")
+)
+
 cache = modal.Volume.from_name("weather-diffusion-cache", create_if_missing=True)
 app = modal.App("weather-diffusion")
+
+
+@app.function(image=image, volumes={CACHE: cache}, cpu=4, memory=24576, timeout=3600)
+def prefetch():
+    """Download every model the app uses to the Volume, without paying for a GPU."""
+    from huggingface_hub import snapshot_download
+
+    import weather_gen as wg
+    from verify import shared_verifier
+    from weather_gen.depth import DEPTH_MODEL_GPU
+
+    # loading on the CPU fetches exactly the files the GPU container will read
+    wg.shared_models().preload(device="cpu")
+    snapshot_download(DEPTH_MODEL_GPU)  # the CPU run uses the smaller depth model
+    shared_verifier().preload()
+    cache.commit()
+    print("[modal_app] models are on the Volume")
+
+
+@app.function(
+    image=cvat_image,
+    secrets=[modal.Secret.from_name("weather-diffusion")],  # ALLOWED_ORIGINS, CVAT_URL
+    memory=1024,
+    max_containers=2,
+    timeout=600,
+)
+@modal.concurrent(max_inputs=4)
+@modal.asgi_app()
+def cvat_web():
+    """The CVAT routes alone (app.cvat_bridge), on a CPU container."""
+    from app.cvat_bridge import app as bridge
+
+    return bridge
 
 
 @app.cls(
@@ -75,14 +128,14 @@ app = modal.App("weather-diffusion")
     max_containers=MAX_CONTAINERS,
     scaledown_window=SCALEDOWN_S,
     timeout=600,
+    enable_memory_snapshot=GPU_SNAPSHOT,
+    experimental_options={"enable_gpu_snapshot": True} if GPU_SNAPSHOT else {},
 )
 @modal.concurrent(max_inputs=MAX_INPUTS)
 class WeatherAPI:
-    @modal.enter()
+    @modal.enter(snap=GPU_SNAPSHOT)
     def load_models(self):
         """Load every model once per container, before the first request."""
-        import os
-
         # yes/no only, never the value: without a token Hugging Face downloads are rate-limited
         print(f"[modal_app] HF_TOKEN set: {bool(os.environ.get('HF_TOKEN', '').strip())}")
         # not secret: the browser origins CORS accepts (must match the site exactly, no "/")

@@ -1,0 +1,130 @@
+/* The CVAT page: the saved images to choose from, and the three steps beside them. */
+.cvat-head,
+.cvat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cvat-head {
+  margin-bottom: 14px;
+}
+
+.cvat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cvat-tile {
+  min-width: 0;
+  padding: 8px;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+}
+
+.cvat-tile.on {
+  border-color: var(--ink);
+  background: var(--cream-soft);
+}
+
+.cvat-tile label {
+  cursor: pointer;
+}
+
+.cvat-tile img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #f4f4f5;
+}
+
+.cvat-tile-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.cvat-tile-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cvat-tile p,
+.cvat-step p {
+  margin: 0;
+}
+
+.cvat-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.cvat-flags span {
+  padding: 1px 8px;
+  border: 1px solid currentColor;
+  border-radius: 99px;
+}
+
+.cvat-flags .lost {
+  color: var(--reject);
+}
+
+.cvat-flags .new {
+  color: var(--review);
+}
+
+.cvat-step h3 {
+  margin: 0 0 10px;
+}
+
+.cvat-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.cvat-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.cvat-form :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: var(--outline);
+  border-radius: 10px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+
+.cvat-form .mode-switch button {
+  flex: 1;
+}
+
+.cvat-form .secondary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
