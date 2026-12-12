@@ -310,4 +310,59 @@ describe('Review queue', () => {
     await waitFor(async () => expect(await store.all()).toHaveLength(2))
     expect((await store.all()).find((i) => i.sourceName === 'bbb.jpg')?.decision).toBe('keep')
   })
+
+  it('opens the CVAT Online export dialog, verifies PAT login, and pushes Way 1 QC flags', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input)
+      if (url.endsWith('/api/cvat/config')) {
+        return new Response(JSON.stringify({ default_url: 'https://app.cvat.ai', server_auth_configured: false }), { status: 200 })
+      }
+      if (url.endsWith('/api/cvat/auth-check')) {
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            cvat_url: 'https://app.cvat.ai',
+            user: { id: 7, username: 'kieuwangtruong' },
+            projects: [{ id: 10, name: 'BDD Weather', url: 'https://app.cvat.ai/projects/10' }],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/api/cvat/export-task')) {
+        return new Response(
+          JSON.stringify({
+            project_id: 42,
+            project_name: 'WeatherGen QC',
+            created_project: true,
+            project_url: 'https://app.cvat.ai/projects/42',
+            task_id: 99,
+            task_name: 'Batch 1',
+            task_url: 'https://app.cvat.ai/tasks/99',
+            uploaded_images: 1,
+            shapes_total: 3,
+            tags_total: 2,
+            qc_counts: { ok: 1, yolo_lost: 1, yolo_invented: 1 },
+            username: 'kieuwangtruong',
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response('not found', { status: 404 })
+    })
+
+    await renderReview([seed('bbb', 'reject', '2', false)])
+    await userEvent.click(screen.getByRole('button', { name: /Push to CVAT Online/ }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Push to CVAT Online' })
+    expect(within(dialog).getByLabelText('QC summary')).toHaveTextContent('1 ok1 yolo_lost1 yolo_invented')
+
+    await userEvent.type(within(dialog).getByLabelText(/Personal Access Token/), 'pat-secret-123')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Verify CVAT login' }))
+    expect(await within(dialog).findByText(/Connected as/)).toHaveTextContent('Connected as kieuwangtruong')
+
+    await userEvent.click(within(dialog).getByRole('button', { name: /Push 1 image\(s\) to CVAT/ }))
+    const taskLink = await within(dialog).findByRole('link', { name: 'Open Task #99 in CVAT' })
+    expect(taskLink).toHaveAttribute('href', 'https://app.cvat.ai/tasks/99')
+    expect(fetchSpy).toHaveBeenCalled()
+  })
 })

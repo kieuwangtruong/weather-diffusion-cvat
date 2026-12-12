@@ -188,3 +188,93 @@ export function startJob(image: File, weather: Weather, options: GenerateOptions
 export function getJob(id: string, baseUrl: string = API_URL): Promise<Job> {
   return request(`${baseUrl}/api/jobs/${id}`)
 }
+
+// ---- CVAT Online integration (backend/app/cvat.py) ------------------------------------
+
+export type CvatQcFlag = 'ok' | 'yolo_lost' | 'yolo_invented'
+
+export type CvatAuthPayload = {
+  cvat_url?: string
+  token?: string
+  username?: string
+  password?: string
+  use_server_auth?: boolean
+}
+
+export type CvatConfig = {
+  default_url: string
+  server_auth_configured: boolean
+}
+
+export type CvatProject = {
+  id: number
+  name: string
+  url: string
+}
+
+export type CvatAuthCheckResponse = {
+  authenticated: boolean
+  cvat_url: string
+  user: { id?: number; username?: string; email?: string }
+  projects: CvatProject[]
+}
+
+export type CvatBoxInput = {
+  box: Box
+  category?: string
+  qc_flag?: CvatQcFlag
+  qc_note?: string
+}
+
+export type CvatItemInput = {
+  filename: string
+  image: string
+  source?: string
+  weather?: string
+  human_decision?: string
+  auto_decision?: string
+  boxes: CvatBoxInput[]
+}
+
+export type CvatExportTaskRequest = CvatAuthPayload & {
+  project_id?: number
+  project_name: string
+  task_name: string
+  image_quality?: number
+  items: CvatItemInput[]
+}
+
+export type CvatExportTaskResponse = {
+  project_id: number
+  project_name: string
+  created_project: boolean
+  project_url: string
+  task_id: number
+  task_name: string
+  task_url: string
+  uploaded_images: number
+  shapes_total: number
+  tags_total: number
+  qc_counts: Record<CvatQcFlag, number>
+  username?: string
+}
+
+export function getCvatConfig(baseUrl: string = API_URL): Promise<CvatConfig> {
+  return request(`${baseUrl}/api/cvat/config`)
+}
+
+export function checkCvatAuth(payload: CvatAuthPayload, baseUrl: string = API_URL): Promise<CvatAuthCheckResponse> {
+  return request(`${baseUrl}/api/cvat/auth-check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export function pushToCvat(payload: CvatExportTaskRequest, baseUrl: string = API_URL): Promise<CvatExportTaskResponse> {
+  return request(`${baseUrl}/api/cvat/export-task`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}

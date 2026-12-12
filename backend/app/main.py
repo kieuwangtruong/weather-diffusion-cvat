@@ -34,12 +34,25 @@ import os
 import threading
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter, ValidationError, model_validator
 
 import weather_gen as wg
+from app.cvat import (
+    DEFAULT_CVAT_URL,
+    CvatAuthPayload,
+    CvatClient,
+    CvatError,
+    CvatExportRequest,
+    CvatItemInput,
+    Transport,
+    build_coco_backup_zip,
+    prepare_frames,
+    server_cvat_configured,
+    urllib_transport,
+)
 from app.generation import generate_and_check
 from app.jobs import JobQueue
 from verify.labels import GTBox
@@ -255,3 +268,80 @@ def get_job(job_id: str):
     if job is None:
         raise HTTPException(404, "no such job (finished jobs are kept for an hour)")
     return jobs.snapshot(job)
+
+
+def get_cvat_transport() -> Transport:
+    """HTTP transport for CVAT Online calls (tests override it with a fake transport)."""
+    return urllib_transport
+
+
+class CvatZipRequest(BaseModel):
+    image_quality: int = Field(92, ge=50, le=100)
+    items: list[CvatItemInput] = Field(min_length=1, max_length=200)
+
+
+@app.get("/api/cvat/config")
+def cvat_config():
+    return {
+        "default_url": os.getenv("CVAT_URL", DEFAULT_CVAT_URL).rstrip("/"),
+        "server_auth_configured": server_cvat_configured(),
+    }
+
+
+@app.post("/api/cvat/auth-check")
+def cvat_auth_check(
+    payload: CvatAuthPayload,
+    transport: Annotated[Transport, Depends(get_cvat_transport)],
+):
+    try:
+        client, user = CvatClient.authenticate(payload, transport=transport)
+        projects = client.list_projects()
+    except CvatError as e:
+        raise HTTPException(e.status_code, str(e)) from e
+    return {
+        "authenticated": True,
+        "cvat_url": client.base_url,
+        "user": {
+            "id": user.get("id"),
+            "username": user.get("username"),
+            "email": user.get("email"),
+        },
+        "projects": projects,
+    }
+
+
+@app.post("/api/cvat/export-task")
+def cvat_export_task(
+    payload: CvatExportRequest,
+    transport: Annotated[Transport, Depends(get_cvat_transport)],
+):
+    try:
+        client, user = CvatClient.authenticate(payload, transport=transport)
+        frames = prepare_frames(payload.items, image_quality=payload.image_quality)
+        result = client.push_task(
+            project_id=payload.project_id,
+            project_name=payload.project_name,
+            task_name=payload.task_name,
+            image_quality=payload.image_quality,
+            frames=frames,
+        )
+    except CvatError as e:
+        raise HTTPException(e.status_code, str(e)) from e
+    return {
+        **result,
+        "username": user.get("username"),
+    }
+
+
+@app.post("/api/cvat/coco-zip")
+def cvat_coco_zip(payload: CvatZipRequest):
+    try:
+        frames = prepare_frames(payload.items, image_quality=payload.image_quality)
+        archive = build_coco_backup_zip(frames)
+    except CvatError as e:
+        raise HTTPException(e.status_code, str(e)) from e
+    return Response(
+        content=archive,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="weathergen-cvat-coco.zip"'},
+    )
