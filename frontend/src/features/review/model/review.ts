@@ -1,6 +1,7 @@
 // Review queue: the human's last call on each generated image, kept in this browser
 // (IndexedDB) and exported as a zip of kept images, their labels and decisions.csv.
 import type { Box, GenerateResult, LabeledBox, Weather } from '../../../shared/api/client'
+import type { CvatPushed } from '../../../shared/lib/cvatExport'
 import type { FinishedRun } from '../../../shared/api/run'
 import { CHECK_COLUMNS, checkCells, outputName as fileName, toCsv, zip, type ZipEntry } from '../../../shared/lib/export'
 import { describeWeather } from '../../../shared/lib/presets'
@@ -39,7 +40,7 @@ export type ReviewItem = {
   decision: HumanDecision | null
   decidedAt: string | null
   addedAt: string
-  pushed?: { url: string; at: string } // the CVAT task it was sent to
+  pushed?: CvatPushed // the CVAT task it was sent to
   requested?: boolean // sent on purpose (single "Send to review", regenerated): queued even if it passed
 }
 
@@ -120,6 +121,21 @@ export function reviewStats(items: ReviewItem[]): ReviewStats {
 export const sameBox = (a: Box, b: Box) => a.every((v, k) => Math.abs(v - b[k]) < 0.5)
 export function labelsEqual(a: LabeledBox[], b: LabeledBox[]): boolean {
   return a.length === b.length && a.every((l, k) => l.category === b[k].category && sameBox(l.box, b[k].box))
+}
+
+// The review done in CVAT, as a change of the item: its labels there, or null when the image was
+// deleted there. CVAT does not keep the order of the boxes.
+export function cvatReview(i: ReviewItem, boxes: LabeledBox[] | null): Pick<ReviewItem, 'decision' | 'decidedAt'> & Partial<ReviewItem> {
+  const decidedAt = new Date().toISOString()
+  if (!boxes) return { decision: 'dump', decidedAt }
+  const left = [...boxes]
+  const same =
+    startLabels(i).every((l) => {
+      const k = left.findIndex((b) => b.category === toBdd(l.category ?? 'other') && sameBox(b.box, l.box))
+      if (k >= 0) left.splice(k, 1)
+      return k >= 0
+    }) && left.length === 0
+  return same ? { decision: 'keep', edited: null, decidedAt } : { decision: 'fixed', edited: boxes, decidedAt }
 }
 
 // ---- export ---------------------------------------------------------------------------

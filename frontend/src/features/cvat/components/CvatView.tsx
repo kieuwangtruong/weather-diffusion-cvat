@@ -1,20 +1,28 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import {
+  buildTrainset,
   createCvatProject,
   cvatCocoZip,
   cvatLogin,
   getCvatConfig,
+  pullFromCvat,
   pushToCvat,
   type CvatProject,
   type CvatPushResult,
+  type LabeledBox,
 } from '../../../shared/api/client'
-import { CVAT_MAX_IMAGES, cvatCounts, cvatItem, type CvatRecord } from '../../../shared/lib/cvatExport'
+import { CVAT_MAX_IMAGES, cvatCounts, cvatItem, type CvatPushed, type CvatRecord } from '../../../shared/lib/cvatExport'
+import { trainsetItem } from '../../../shared/lib/trainsetItems'
 import { DownloadIcon } from '../../../shared/ui/icons/icons'
 import '../cvat.css'
 
 type Session = { url: string; token: string; username: string }
 
 const kept = (r: CvatRecord) => r.decision === 'keep' || r.decision === 'fixed'
+// id of a sent image -> where it went; id -> its labels in CVAT (null: deleted there)
+type Pushed = ReadonlyMap<string, CvatPushed>
+type Pulled = ReadonlyMap<string, LabeledBox[] | null>
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const CALLS = { keep: 'Kept', fixed: 'Labels fixed', dump: 'Dumped' } as const
 
@@ -25,10 +33,12 @@ const CALLS = { keep: 'Kept', fixed: 'Labels fixed', dump: 'Dumped' } as const
 export function CvatView({
   records,
   onPushed,
+  onPulled,
   onOpenReview,
 }: {
   records: CvatRecord[]
-  onPushed: (ids: string[], url: string) => void
+  onPushed: (pushed: Pushed) => void
+  onPulled: (labels: Pulled) => void
   onOpenReview: () => void
 }) {
   const [session, setSession] = useState<Session | null>(null)
@@ -136,16 +146,31 @@ export function CvatView({
             session={session}
             project={project}
             chosen={chosen}
-            onPushed={(ids, url) => {
+            onPushed={(pushed) => {
               // sent images go back to the default: not ticked, so they are not sent twice
-              setTicks(new Map([...ticks].filter(([id]) => !ids.includes(id))))
-              onPushed(ids, url)
+              setTicks(new Map([...ticks].filter(([id]) => !pushed.has(id))))
+              onPushed(pushed)
             }}
           />
+        </Step>
+        <Step n={4} title="Get the fixed labels">
+          <PullForm session={session} records={records} onPulled={onPulled} />
+        </Step>
+        <Step n={5} title="Training set">
+          <TrainsetForm records={records} />
         </Step>
       </aside>
     </>
   )
+}
+
+function save(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
@@ -370,7 +395,7 @@ function SendForm({
   session: Session | null
   project: CvatProject | null
   chosen: CvatRecord[]
-  onPushed: (ids: string[], url: string) => void
+  onPushed: (pushed: Pushed) => void
 }) {
   const [task, setTask] = useState(() => `WeatherGen ${new Date().toISOString().slice(0, 10)}`)
   const [busy, setBusy] = useState<'push' | 'zip' | null>(null)
@@ -395,7 +420,6 @@ function SendForm({
     run('push', async () => {
       if (!session || !project) return
       setDone(null)
-      const ids = chosen.map((r) => r.id)
       const res = await pushToCvat({
         cvat_url: session.url,
         token: session.token,
@@ -404,17 +428,13 @@ function SendForm({
         items: chosen.map(cvatItem),
       })
       setDone(res)
-      onPushed(ids, res.task_url)
+      const to = { url: res.task_url, at: new Date().toISOString(), taskId: res.task_id }
+      onPushed(new Map(chosen.map((r, k) => [r.id, { ...to, file: res.filenames[k] }])))
     })
 
   const download = () =>
     run('zip', async () => {
-      const url = URL.createObjectURL(await cvatCocoZip(chosen.map(cvatItem)))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'weathergen-cvat-coco.zip'
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      save(await cvatCocoZip(chosen.map(cvatItem)), 'weathergen-cvat-coco.zip')
     })
 
   return (
@@ -461,6 +481,105 @@ function SendForm({
           <a href={done.task_url} target="_blank" rel="noreferrer">
             Open task #{done.task_id} in CVAT
           </a>
+        </p>
+      )}
+    </div>
+  )
+}
+
+const images = (n: number) => `${n} image${n === 1 ? '' : 's'}`
+
+// Read back what the reviewers did in CVAT, for the images sent from here to this server.
+function PullForm({
+  session,
+  records,
+  onPulled,
+}: {
+  session: Session | null
+  records: CvatRecord[]
+  onPulled: (labels: Pulled) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [errors, setErrors] = useState<string[]>([])
+  const [done, setDone] = useState<string | null>(null)
+  const sent = records.filter((r) => session && r.pushed?.taskId && r.pushed.url.startsWith(`${session.url}/`))
+
+  async function pull() {
+    if (!session) return
+    setBusy(true)
+    setErrors([])
+    setDone(null)
+    const labels = new Map<string, LabeledBox[] | null>()
+    const failed: string[] = []
+    let waiting = 0
+    for (const taskId of new Set(sent.map((r) => r.pushed!.taskId!))) {
+      try {
+        const task = await pullFromCvat({ cvat_url: session.url, token: session.token }, taskId)
+        const frames = new Map(task.frames.map((f) => [f.filename, f]))
+        for (const r of sent.filter((x) => x.pushed!.taskId === taskId)) {
+          const frame = frames.get(r.pushed!.file ?? '')
+          if (frame?.reviewed) labels.set(r.id, frame.deleted ? null : frame.boxes)
+          else waiting++
+        }
+      } catch (err) {
+        failed.push(`Task #${taskId}: ${message(err)}`)
+      }
+    }
+    onPulled(labels)
+    setErrors(failed)
+    setDone(`${images(labels.size)} updated` + (waiting ? `, ${waiting} waiting for review in CVAT.` : '.'))
+    setBusy(false)
+  }
+
+  return (
+    <div className="cvat-form">
+      <p className="muted small">
+        Only jobs set to Completed in CVAT count. Their labels replace the ones here; an image deleted in CVAT becomes
+        dumped.
+      </p>
+      <button type="button" className="secondary" disabled={!sent.length || busy} onClick={pull}>
+        {busy ? 'Reading CVAT…' : `Get labels of ${images(sent.length)}`}
+      </button>
+      {errors.map((e) => (
+        <p key={e} role="alert" className="error">
+          {e}
+        </p>
+      ))}
+      {done && <p role="status">{done}</p>}
+    </div>
+  )
+}
+
+function TrainsetForm({ records }: { records: CvatRecord[] }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const reviewed = records.filter((r) => r.decision)
+  const usable = reviewed.filter(kept).length
+
+  async function download() {
+    setBusy(true)
+    setError(null)
+    try {
+      save(await buildTrainset(await Promise.all(reviewed.map(trainsetItem))), 'weathergen-trainset.zip')
+    } catch (err) {
+      setError(message(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="cvat-form">
+      <p className="muted small">
+        All reviewed images: before/after pairs to train the weather change, and YOLO labels. Dumped images are kept
+        apart.
+      </p>
+      <button type="button" className="secondary" disabled={!usable || busy} onClick={download}>
+        <DownloadIcon /> {busy ? 'Building…' : `Download ${images(usable)} (.zip)`}
+      </button>
+      {error && (
+        <p role="alert" className="error">
+          {error}
         </p>
       )}
     </div>

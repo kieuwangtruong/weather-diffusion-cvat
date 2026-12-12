@@ -1,5 +1,5 @@
 import { lazy } from 'react'
-import { useReviewQueue, type ReviewQueue } from '../features/review'
+import { cvatReview, useReviewQueue, type ReviewQueue } from '../features/review'
 
 const CvatView = lazy(() => import('../features/cvat/page').then((m) => ({ default: m.CvatView })))
 
@@ -8,11 +8,14 @@ export function CvatPage({ reviewQueue, onOpenReview }: { reviewQueue: ReviewQue
   const { items } = useReviewQueue(reviewQueue)
   return (
     <CvatView
-      records={items.map((i) => ({ ...i, seed: i.weather.seed }))}
-      onPushed={(ids, url) => {
-        const at = new Date().toISOString()
-        ids.forEach((id) => reviewQueue.update(id, { pushed: { url, at } }))
-      }}
+      records={items}
+      onPushed={(pushed) => pushed.forEach((to, id) => reviewQueue.update(id, { pushed: to }))}
+      onPulled={(labels) =>
+        items.forEach((i) => {
+          const boxes = labels.get(i.id)
+          if (boxes !== undefined) reviewQueue.update(i.id, cvatReview(i, boxes))
+        })
+      }
       onOpenReview={onOpenReview}
     />
   )

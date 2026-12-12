@@ -11,6 +11,9 @@ What this repository adds:
   from the web page; no files to download and import. Objects YOLO **lost** or **newly found**
   become tags on the frames, so a reviewer opens the right images first.
   See [docs/CVAT.md](docs/CVAT.md).
+- **From the review to training data.** Read the fixed labels back from CVAT and download a
+  training set: before/after pairs for the weather change, and YOLO labels. See
+  [docs/TRAINSET.md](docs/TRAINSET.md).
 - **Its own Modal deployment**, with the GPU chosen at deploy time (A10 by default instead of
   T4), the models downloaded ahead on a CPU container, and the CVAT routes on a CPU function so
   that pushing images does not start the GPU. See [docs/MODAL.md](docs/MODAL.md).

@@ -11,6 +11,7 @@ project does and how it was developed, see the [README](../README.md).
 | `backend/app/main.py` | FastAPI service: `GET /api/health`, `POST /api/generate`, `POST /api/jobs`, `GET /api/jobs/{id}` |
 | `backend/app/generation.py` | One checked generation (`generate_and_check`): describe the photo, generate, check; the error policy (only the generation itself can fail a request) |
 | `backend/app/cvat.py`, `cvat_api.py`, `cvat_bridge.py` | The link with CVAT: REST client and tags, the `/api/cvat/*` routes, and those routes as a service of their own (no GPU). See [CVAT.md](CVAT.md) |
+| `backend/app/trainset.py`, `trainset_cli.py` | The training set made from reviewed images, for `/api/trainset` and the command line. See [TRAINSET.md](TRAINSET.md) |
 | `backend/app/jobs.py` | Generation jobs: one worker thread, progress per step, small pictures of the work, time estimate |
 | `backend/verify/` | Verification pipeline: checks that generated images keep their labels (YOLO detector, OpenCLIP weather check), batch CLI `python -m verify run`, and the per-request check of the API (`verify.service`) |
 | `backend/modal_app.py` | Modal deployment: serves the FastAPI app on a GPU container |

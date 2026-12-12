@@ -107,7 +107,7 @@ def prefetch():
 @app.function(
     image=cvat_image,
     secrets=[modal.Secret.from_name("weather-diffusion")],  # ALLOWED_ORIGINS, CVAT_URL
-    memory=1024,
+    memory=4096,  # a training set request holds every photo twice
     max_containers=2,
     timeout=600,
 )

@@ -20,6 +20,16 @@ CVAT 2.82.
 Without a CVAT account, "Download as COCO (.zip)" gives the same images and boxes for a manual
 import. COCO has no frame tags, so the zip carries only the `qc_flag` of each box.
 
+4. **Get the fixed labels.** After the review in CVAT, this reads the labels back into the review
+   queue. Only images whose CVAT job has the state **Completed** are read, so ask reviewers to
+   set it (Menu > Finish the job); pressing Save is not enough. The CVAT labels replace the ones
+   here. An image deleted in CVAT becomes "dumped".
+5. **Training set.** Downloads the reviewed images as training data: see
+   [TRAINSET.md](TRAINSET.md). This step needs no CVAT login.
+
+Images sent before steps 4 and 5 existed do not know their CVAT task: use the command line in
+[TRAINSET.md](TRAINSET.md) for them.
+
 ## What the reviewer sees in CVAT
 
 | In CVAT | Meaning |

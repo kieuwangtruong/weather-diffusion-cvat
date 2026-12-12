@@ -5,6 +5,7 @@ import { DEFAULT_WEATHER } from '../../../shared/lib/presets'
 import { verification } from '../../../shared/api/fakeServer'
 import {
   bddLabels,
+  cvatReview,
   decisionsCsv,
   exportReview,
   inQueue,
@@ -120,5 +121,20 @@ describe('toReviewItem', () => {
     expect(item).toMatchObject({ sourceName: 'b1c66a42-6f7d68ca.jpg', weatherId: 'custom', weatherName: 'Custom', requested: true })
     expect(item.labels).toEqual(run.labels)
     expect(toReviewItem(run)).not.toHaveProperty('requested')
+  })
+})
+
+describe('a review done in CVAT', () => {
+  const person: LabeledBox = { box: [200, 40, 230, 90], category: 'person' }
+  const pedestrian: LabeledBox = { ...person, category: 'pedestrian' }
+
+  it('keeps the image when the labels are the same, in any order and with the BDD names', () => {
+    expect(cvatReview(item({ labels: [car, person] }), [pedestrian, car])).toMatchObject({ decision: 'keep', edited: null })
+  })
+
+  it('takes over changed labels, and dumps an image deleted there', () => {
+    expect(cvatReview(item(), [car, pedestrian])).toMatchObject({ decision: 'fixed', edited: [car, pedestrian] })
+    expect(cvatReview(item(), [])).toMatchObject({ decision: 'fixed', edited: [] })
+    expect(cvatReview(item(), null)).toMatchObject({ decision: 'dump' })
   })
 })

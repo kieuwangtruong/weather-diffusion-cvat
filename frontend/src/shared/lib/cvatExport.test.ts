@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { verification } from '../api/fakeServer'
+import { DEFAULT_WEATHER } from './presets'
 import { cvatBoxes, cvatCounts, cvatItem, type CvatRecord } from './cvatExport'
 
 // four labels: YOLO kept the first car, lost the second, and cannot check the other two
@@ -8,7 +9,9 @@ const record = (fields: Partial<CvatRecord> = {}): CvatRecord => ({
   sourceName: 'b1c66a42-6f7d68ca.jpg',
   weatherId: 'snow',
   weatherName: 'Snowy',
-  seed: 42,
+  source: new Blob(['photo']),
+  weather: { ...DEFAULT_WEATHER, seed: 42 },
+  useDiffusion: true,
   labels: [
     { box: [10, 20, 60, 70], category: 'car' },
     { box: [300, 5, 320, 25], category: 'traffic sign' },

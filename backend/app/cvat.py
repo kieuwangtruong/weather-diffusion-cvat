@@ -722,6 +722,55 @@ class CvatClient:
         except Exception:
             pass
 
+    def _all(self, path: str) -> list[dict[str, Any]]:
+        """Every row of a paged CVAT list."""
+        rows: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            res = self._request("GET", f"{path}&page_size=100&page={page}").json() or {}
+            rows += res.get("results", [])
+            if not res.get("next"):
+                return rows
+            page += 1
+
+    def pull_task(self, task_id: int) -> dict[str, Any]:
+        """The labels of a task as they are in CVAT now: for each image its boxes, whether its
+        job is marked Completed ("reviewed"), and whether the frame was deleted there."""
+        task = self._request("GET", f"/api/tasks/{task_id}").json()
+        labels = {x["id"]: x["name"] for x in self._all(f"/api/labels?task_id={task_id}")}
+        meta = self._request("GET", f"/api/tasks/{task_id}/data/meta").json()
+        jobs = [
+            j
+            for j in self._all(f"/api/jobs?task_id={task_id}")
+            if j.get("type", "annotation") == "annotation"
+        ]
+        deleted = set(meta.get("deleted_frames") or [])
+        data = self._request("GET", f"/api/tasks/{task_id}/annotations", timeout=60.0).json()
+        if data.get("tracks"):
+            raise CvatConfigError(f"Task #{task_id} has tracks; only boxes per image are read.")
+
+        boxes: dict[int, list[dict[str, Any]]] = {}
+        for shape in data.get("shapes", []):
+            if shape["type"] != "rectangle" or shape.get("rotation"):
+                raise CvatConfigError(
+                    f"Task #{task_id}, frame {shape['frame']}: only upright rectangles are read."
+                )
+            boxes.setdefault(shape["frame"], []).append(
+                {"category": map_category(labels[shape["label_id"]]), "box": shape["points"]}
+            )
+        frames = []
+        for i, f in enumerate(meta["frames"]):
+            states = [j["state"] for j in jobs if j["start_frame"] <= i <= j["stop_frame"]]
+            frames.append(
+                {
+                    "filename": os.path.basename(str(f["name"])),
+                    "reviewed": bool(states) and all(s == "completed" for s in states),
+                    "deleted": i in deleted,
+                    "boxes": boxes.get(i, []),
+                }
+            )
+        return {"task_id": task_id, "name": task["name"], "frames": frames}
+
     def _upload_images(
         self, task_id: int, frames: Sequence[PreparedFrame], image_quality: int
     ) -> None:
@@ -868,6 +917,7 @@ class CvatClient:
                 "task_name": task_name,
                 "task_url": f"{self.base_url}/tasks/{task_id}",
                 "uploaded_images": len(frames),
+                "filenames": [fr.filename for fr in frames],  # in the order they were sent
                 "shapes_total": len(shapes),
                 "tags_total": len(tags),
                 "qc_counts": counts,

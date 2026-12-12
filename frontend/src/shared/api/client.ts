@@ -224,9 +224,22 @@ export type CvatPushResult = {
   task_id: number
   task_url: string
   uploaded_images: number
+  filenames: string[] // in the order of the items
   shapes_total: number
   tags_total: number
   qc_counts: Record<CvatQcFlag, number>
+}
+
+// A task as the reviewers left it in CVAT.
+export type CvatTaskLabels = {
+  task_id: number
+  name: string
+  frames: {
+    filename: string
+    reviewed: boolean // its job is marked Completed
+    deleted: boolean // the frame was deleted in CVAT
+    boxes: { box: Box; category: string }[]
+  }[]
 }
 
 const asJson = (body: unknown): RequestInit => ({
@@ -244,3 +257,25 @@ export const pushToCvat = (push: CvatPush) => request<CvatPushResult>(`${CVAT_AP
 // The same images, boxes and flags as a COCO 1.0 zip, to import by hand.
 export const cvatCocoZip = (items: CvatItemInput[]): Promise<Blob> =>
   send(`${CVAT_API_URL}/api/cvat/coco-zip`, asJson({ items })).then((res) => res.blob())
+
+export const pullFromCvat = (login: CvatLogin, taskId: number) =>
+  request<{ tasks: CvatTaskLabels[] }>(`${CVAT_API_URL}/api/cvat/pull`, asJson({ ...login, task_ids: [taskId] })).then(
+    (res) => res.tasks[0],
+  )
+
+// ---- training set (backend app/trainset.py) --------------------------------------------
+
+export type TrainsetItem = {
+  name: string // unique in the request
+  photo: string // the original photo: all its versions go to the same split
+  source: string // base64
+  image: string // base64
+  weather: Weather
+  original: LabeledBox[]
+  reviewed: LabeledBox[] | null
+  rejected: boolean
+  weather_ok: boolean | null
+  diffusion: boolean
+}
+export const buildTrainset = (items: TrainsetItem[]): Promise<Blob> =>
+  send(`${CVAT_API_URL}/api/trainset`, asJson({ items })).then((res) => res.blob())

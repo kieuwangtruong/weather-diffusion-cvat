@@ -42,6 +42,7 @@ from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter, ValidationError
 
 import weather_gen as wg
 from app.cvat_api import router as cvat_router
+from app.cvat_api import trainset_router
 from app.generation import generate_and_check
 from app.jobs import JobQueue
 from app.settings import allowed_origins
@@ -58,6 +59,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(cvat_router)  # /api/cvat/*: the link with CVAT (app.cvat_api)
+app.include_router(trainset_router)  # /api/trainset: reviewed images as training data
 
 
 class WeatherParams(BaseModel):

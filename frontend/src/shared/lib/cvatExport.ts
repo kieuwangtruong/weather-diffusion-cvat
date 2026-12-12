@@ -1,21 +1,26 @@
 // What goes to CVAT for one generated image: its labels as boxes, each with a qc_flag, plus the
 // new objects YOLO found. The backend (app/cvat.py) turns the flags into tags on the frame.
-import type { CvatBoxInput, CvatItemInput, CvatQcFlag, GenerateResult, LabeledBox } from '../api/client'
+import type { CvatBoxInput, CvatItemInput, CvatQcFlag, GenerateResult, LabeledBox, Weather } from '../api/client'
 import { outputName } from './export'
 
 // One saved image of the review queue, as far as CVAT needs it.
 export type CvatRecord = {
   id: string
   sourceName: string
+  source: Blob // the original photo
+  weather: Weather
+  useDiffusion: boolean
   weatherId: string
   weatherName: string
-  seed: number
   labels: LabeledBox[] // sent with the request (empty: the check used the detector's own finds)
   edited: LabeledBox[] | null // the reviewer's labels; null = unchanged, [] = all removed
   decision: 'keep' | 'fixed' | 'dump' | null
   result: GenerateResult
-  pushed?: { url: string; at: string } // the CVAT task it went to
+  pushed?: CvatPushed
 }
+
+// The CVAT task an image went to, and its file name there (to find its labels again).
+export type CvatPushed = { url: string; at: string; taskId?: number; file?: string }
 
 export const CVAT_MAX_IMAGES = 200 // per push (backend CvatExportRequest)
 
@@ -72,7 +77,7 @@ export function cvatCounts(records: CvatRecord[]): Record<CvatQcFlag, number> {
 
 // The backend makes file names safe and unique, and maps the detector's class names to BDD.
 export const cvatItem = (r: CvatRecord): CvatItemInput => ({
-  filename: `${outputName(r.sourceName, r.weatherId, r.seed)}.jpg`,
+  filename: `${outputName(r.sourceName, r.weatherId, r.weather.seed)}.jpg`,
   image: r.result.image,
   source: r.sourceName,
   weather: r.weatherId,
