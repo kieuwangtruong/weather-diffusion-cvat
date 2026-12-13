@@ -11,8 +11,26 @@ The project is judged on two numbers:
 - the share of generated images whose labels are still correct (confirmed by human review);
 - the number of labeled images produced per hour.
 
-Repository layout, how to run the project and the CI/CD workflow are in
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Live app: <https://weathergen.vercel.app/> · technical report:
+<https://weathergen.vercel.app/report>.
+
+![WeatherGen system architecture](docs/architecture.png)
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture diagram, the parts, one photo step by step, design constraints |
+| [docs/SPEC.md](docs/SPEC.md) | Requirements, API, data formats, decision rule, design decisions |
+| [docs/TESTING.md](docs/TESTING.md) | Test levels, how to run the tests, latest results, benchmark |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Repository layout, how to run, CI/CD, deploy |
+| [docs/weekly-logs/](docs/weekly-logs/README.md) | Weekly logs of the team (Vietnamese) |
+| [docs/adr/](docs/adr/) | Architecture decision records |
+
+## Team
+
+Team G6 (N3-08A): Nguyễn Minh Nam Hải, Trần Xuân Bắc, Đàm Trần Minh Quang, Bạch Sỹ Núi,
+Kiều Quang Trường.
 
 ## How it works
 
@@ -102,9 +120,19 @@ D was improved in steps, each tested on the benchmark:
 A later code-quality pass was benchmarked again against D v2: no regression.
 
 **Implementation E** is D plus the details-restored step. It is the only generator in this
-repository: the app and the verification both run it. The numbers above are for D; the
-benchmark notebook for E (`notebooks/kaggle_weather_e.ipynb`, against D on the same images)
-has no results recorded here yet.
+repository: the app and the verification both run it. The benchmark notebook
+(`notebooks/kaggle_weather_e.ipynb`) compared E with D on 50 BDD100K images in 12 conditions,
+scored by an independent YOLO11m:
+
+| Metric | D | E |
+|---|---|---|
+| Objects kept | 78.7% | 90.4% |
+| Small objects kept | 50.5% | 79.4% |
+| Images better / equal / worse than D | | 22 / 25 / 0 |
+
+The weather check confirms only 28 of 47 E images (subtle conditions such as overcast and
+drizzle fail it), and realism drops a little. The notebook also runs a night-to-day vehicle
+repair that the app does not have. Details are in [docs/TESTING.md](docs/TESTING.md).
 
 **Known limits.** Small and far objects (traffic lights, distant pedestrians) are the main
 source of lost labels. Night images keep fewer labels (0.56). One crowded parked-car image
@@ -121,8 +149,7 @@ lost and new boxes. The check never drops an image: a human makes the final call
 
 **Still to do.**
 
-- Record the benchmark of E against D, above all for small and far objects and for night, where D
-  loses most labels.
+- Measure E's time and VRAM on a T4, and add a detector outside the YOLO family.
 - Run the full verification on a GPU with a larger BDD100K sample
   (`notebooks/kaggle_verify.ipynb`): labels kept and images per hour for each weather.
 - Review a sample by hand in the review queue. This gives the human-confirmed share of correct
